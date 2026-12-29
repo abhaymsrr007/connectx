@@ -23,7 +23,7 @@ def _set_auth_cookies(
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=IS_PROD,  # Local HTTP par False, Prod HTTPS par True
+        secure=IS_PROD,  # if Local HTTP it False other wise Prod HTTPS is True
         samesite="lax",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",

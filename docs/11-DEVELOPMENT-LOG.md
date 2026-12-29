@@ -1,4 +1,3 @@
-```markdown
 # 11 - Development Log
 
 This document maintains a chronological record of major milestones, architectural decisions, troubleshooting outcomes, and documentation updates for **ConnectX**.
@@ -15,6 +14,46 @@ Each entry should capture:
 - **Decisions / Fixes Made**
 - **Verification Status**
 - **Next Action**
+
+---
+
+## 2026-12-28 — Phase 2 Completed: Database, Authentication & HttpOnly Cookies
+**Phase:** Phase 2 – Database & Authentication
+
+### Completed
+- **Database Models & Alembic Migrations:**
+  - Created SQLAlchemy async models: `User` (`users`) and `RefreshToken` (`refresh_tokens`) with UUID v4 primary keys and timezone-aware UTC timestamps.
+  - Exported both models in `app/models/__init__.py` and configured `alembic/env.py` for async migrations using `settings.DATABASE_URL`.
+  - Generated and applied initial migration `8b6e88316294_create_users_and_refresh_tokens.py` on Docker PostgreSQL 16 (`connectx_db`).
+  - Indexes created: `ix_users_email`, `ix_users_username`, `ix_refresh_tokens_expires_at`, `ix_refresh_tokens_token_hash`, `ix_refresh_tokens_user_id`.
+- **Security & Service Layer:**
+  - Implemented `app/core/security.py` using **Argon2id** (`argon2-cffi`) for password hashing, **SHA-256** for refresh token hashing, and **PyJWT** for short-lived access tokens (`30 min`) + opaque refresh tokens (`7 days`).
+  - Created Pydantic schemas in `app/schemas/auth.py` and `app/schemas/user.py` (using `ConfigDict(from_attributes=True)` for ORM serialization).
+  - Implemented `app/services/auth_service.py` covering registration, login, refresh token rotation (revoke old → issue new pair), and logout.
+- **API Routing & Protected Endpoints:**
+  - Added central API router at `app/api/v1/router.py` mounted under `/api/v1` in `app/main.py`.
+  - Implemented Auth endpoints (`app/api/v1/auth.py`): `POST /register`, `POST /login`, `POST /refresh`, `POST /logout`.
+  - Implemented User endpoints (`app/api/v1/users.py`): `GET /users/me`, `PATCH /users/me`, `GET /users/search`.
+  - Implemented `get_db` and `get_current_user` dependencies in `app/api/deps.py`.
+
+### Decisions / Fixes Made
+- **Switched to `HttpOnly` Cookie Authentication:** Updated `/login`, `/refresh`, and `/logout` to set/clear `access_token` (`path="/"`) and `refresh_token` (`path="/api/v1/auth"`) as `HttpOnly`, `SameSite=Lax` cookies (`secure=True` in production). Updated `get_current_user` to read the `access_token` cookie first, with `Authorization: Bearer` header fallback for tooling/Swagger convenience.
+- **CORS Configuration:** Confirmed `allow_credentials=True` with explicit origin `http://localhost:3000` in `app/main.py` for Next.js cookie transport.
+- **Cleanup & Environment Fixes:**
+  - Removed duplicate `Base` and `get_db` definitions from `app/db/database.py` (kept `Base` in `app/db/base.py` and `get_db` in `app/api/deps.py`).
+  - Configured VS Code Python interpreter to `apps/api/.venv/Scripts/python.exe` to resolve Pylance `reportMissingImports` warnings.
+  - Installed missing `email-validator` (`pydantic[email]`) required by Pydantic `EmailStr`.
+  - Created missing `app/models/refresh_token.py` to resolve Alembic `ModuleNotFoundError`.
+
+### Verification Status
+- **Alembic Upgrade:** `alembic upgrade head` succeeded cleanly against Docker PostgreSQL 16 (`connectx_db`).
+- **Auth Endpoints (Swagger UI):** `POST /register`, `POST /login`, `POST /refresh`, and `POST /logout` tested and working.
+- **Protected Endpoints (`HttpOnly` Cookies):** `GET /api/v1/users/me` verified working (`200 OK`) via `HttpOnly` cookies after resolving the initial `401 Unauthorized` issue.
+
+### Next Action
+- Run `pip freeze > requirements.txt` inside `apps/api/.venv` to persist `argon2-cffi`, `pyjwt`, and `email-validator`.
+- Update `docs/10-ROADMAP.md` to mark **Phase 2** as completed.
+- Begin **Phase 3 – Frontend (Next.js)**: scaffold `apps/web`, configure `.env.local`, build API client with `credentials: "include"` + auto-refresh retry, and implement `/login`, `/register`, and `/dashboard`.
 
 ---
 
@@ -57,9 +96,3 @@ Each entry should capture:
 - **Verification Output:** Python SQLAlchemy Async (`asyncpg`) successfully connected to Docker PostgreSQL 16:
   ```text
   SUCCESS: ('connectx_db', 'connectx_user')
-
-```
-
-*(Subsequent `ROLLBACK` was normal transaction cleanup.)*
-
-* **Note:** Do not delete `connectx_postgres_data` Docker volume during routine troubleshooting.
