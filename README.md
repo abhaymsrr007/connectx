@@ -1,3 +1,4 @@
+```markdown
 # ConnectX
 
 **A Modern Real-Time Communication Platform**
@@ -94,3 +95,133 @@ connectx/
 ├── .env.example
 ├── .gitignore
 └── README.md
+
+```
+
+## Local Development Environment
+
+### Prerequisites
+
+* Windows 10/11
+* Python 3.13
+* Docker Desktop
+* Node.js (for frontend development)
+* Git
+
+### Infrastructure Services
+
+| Service | Port / Protocol |
+| --- | --- |
+| PostgreSQL (Docker) | 5432 (TCP) |
+| Redis | 6379 (TCP) |
+| FastAPI | 8000 (HTTP/WS) |
+| Next.js | 3000 (HTTP) |
+| Asterisk WebSocket (SIP.js) | 8088 (WS) |
+| Asterisk RTP Media | 10000–10020 (UDP) |
+| Windows PostgreSQL (separate instance) | 5433 (TCP) |
+
+### Start Infrastructure
+
+From the project root:
+
+```powershell
+docker compose up -d
+
+```
+
+Verify containers:
+
+```powershell
+docker compose ps
+
+```
+
+### Start & Verify Asterisk (Phase 1 – Local PBX)
+
+```powershell
+docker compose up -d asterisk
+docker ps --filter name=connectx-asterisk
+docker exec -it connectx-asterisk asterisk -rvvv
+
+```
+
+Inside the Asterisk CLI:
+
+```text
+pjsip show endpoints
+http show status
+
+```
+
+### Start Backend
+
+```powershell
+cd apps/api
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn app.main:app --reload --port 8000
+
+```
+
+### Start Frontend
+
+```powershell
+cd apps/web
+npm install
+npm run dev
+
+```
+
+### API Documentation
+
+Once the backend is running:
+
+* Swagger UI: http://127.0.0.1:8000/docs
+* ReDoc: http://127.0.0.1:8000/redoc
+* Health Check: http://127.0.0.1:8000/health/ready
+
+## Known Issues / Debugging Notes
+
+* **Intermittent `"Signaling server not connected yet."` / missed audio calls:** Under investigation for potential stale WebSocket state or Redis presence vs `ws_manager` socket desync.
+* **Duplicate key warning in `RecentActivityCard.tsx`:** Add `Map`-based deduplication in `useCallHistory.ts` when merging paginated call history items.
+
+## Development Philosophy
+
+ConnectX follows these engineering principles:
+
+1. Modular and maintainable architecture.
+2. Security-first development.
+3. Asynchronous backend operations.
+4. Reliable real-time communication.
+5. Scalable infrastructure.
+6. Test-driven verification of critical functionality.
+7. Documentation maintained alongside implementation.
+
+## Project Status
+
+**Current Phase:** Real-Time WebRTC/Chat Complete; VoIP / Asterisk Integration (Phase 1)
+
+Completed and verified:
+
+* Docker-based PostgreSQL and Redis services.
+* FastAPI backend foundation with async SQLAlchemy 2 & Alembic migrations.
+* JWT authentication (`PyJWT`), user search, and Redis online presence.
+* WebSocket signaling, 1-on-1 WebRTC audio/video calling, and call lifecycle DB tracking.
+* Real-time chat with typing indicators, read receipts, and expandable WhatsApp-style call/message timeline.
+
+Next milestones:
+
+* Fix intermittent WebSocket disconnect / duplicate key warning in call history.
+* Complete Asterisk Docker setup (`pjsip.conf`, `extensions.conf`, `http.conf`, `rtp.conf`).
+* Build frontend `SIP.js` dialer hook (`useSipPhone.ts`) with hold & transfer.
+* Sync Asterisk CDR and `.wav` call recordings to FastAPI & PostgreSQL.
+* Group conferencing (LiveKit) and production NAT traversal (Coturn).
+
+See [Development Roadmap](https://www.google.com/search?q=docs/10-ROADMAP.md) for planned milestones.
+
+---
+
+**Project:** ConnectX
+
+**Status:** Under Active Development
+
+**Documentation:** Living Documentation
