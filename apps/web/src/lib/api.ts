@@ -1,3 +1,5 @@
+import { request } from "https";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
 export interface User {
@@ -75,4 +77,58 @@ export const userApi = {
 
   search: (q: string) =>
     apiFetch<User[]>(`/users/search?q=${encodeURIComponent(q)}`),
+};
+
+
+
+
+
+export interface CallPeer {
+  id: string;
+  full_name: string;
+  username: string;
+  avatar_url: string | null;
+}
+
+export interface CallHistoryItem {
+  id: string;
+  call_type: "audio" | "video";
+  status: "ringing" | "ongoing" | "completed" | "missed" | "declined";
+  direction: "outgoing" | "incoming";
+  peer: CallPeer;
+  started_at: string | null;
+  ended_at: string | null;
+  duration_seconds: number | null;
+  created_at: string;
+}
+
+export type CallFilter = "all" | "missed" | "incoming" | "outgoing";
+
+export const callApi = {
+  history: (params?: { filter?: CallFilter; limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.filter) query.set("filter", params.filter);
+    query.set("limit", String(params?.limit ?? 20));
+    if (params?.offset) query.set("offset", String(params.offset));
+    return apiFetch<CallHistoryItem[]>(`/calls?${query.toString()}`);
+  },
+};
+
+
+
+export interface ChatMessage {
+  id: string;
+  sender_id: string;
+  receiver_id: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export const messageApi = {
+  unreadCounts: () => apiFetch<Record<string, number>>("/messages/unread-counts"),
+  conversation: (peerId: string, limit = 30, offset = 0) =>
+    apiFetch<ChatMessage[]>(
+      `/messages/${peerId}?limit=${limit}&offset=${offset}`
+    ),
 };

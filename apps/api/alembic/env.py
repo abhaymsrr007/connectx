@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import settings
 from app.db.base import Base
-from app.models import RefreshToken, User  # noqa: F401 - register models
+from app.models import Call, RefreshToken, User  # noqa: F401 - register models
 
 config = context.config
 
