@@ -71,7 +71,7 @@ export function RecentActivityCard({
           ref={scrollRef}
           className="rounded-xl bg-[#111827] border border-[#1F2937] divide-y divide-[#1F2937] overflow-y-auto max-h-[420px]"
         >
-          {items.map((item) => {
+          {items.map((item, index) => {
             const isMissed =
               item.status === "missed" || item.status === "declined";
             const icon = isMissed
@@ -83,7 +83,7 @@ export function RecentActivityCard({
 
             return (
               <div
-                key={item.id}
+                key={`${item.id}-${index}`}
                 className="p-4 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -103,14 +103,12 @@ export function RecentActivityCard({
                       {item.peer.full_name}
                     </p>
                     <p
-                      className={`text-xs flex items-center gap-1 ${
-                        isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
-                      }`}
+                      className={`text-xs flex items-center gap-1 ${isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
+                        }`}
                     >
                       <span
-                        className={`material-symbols-outlined text-[14px] ${
-                          isMissed ? "text-[#EF4444]" : "text-[#10B981]"
-                        }`}
+                        className={`material-symbols-outlined text-[14px] ${isMissed ? "text-[#EF4444]" : "text-[#10B981]"
+                          }`}
                       >
                         {icon}
                       </span>

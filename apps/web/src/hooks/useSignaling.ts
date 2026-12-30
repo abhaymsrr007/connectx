@@ -1,151 +1,120 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-
-// export interface SignalingMessage {
-//   type: string;
-//   from?: string;
-//   to?: string;
-//   call_id?: string;
-//   call_type?: "audio" | "video";
-//   caller_name?: string;
-//   offer?: RTCSessionDescriptionInit;
-//   answer?: RTCSessionDescriptionInit;
-//   candidate?: RTCIceCandidateInit;
-//   online_users?: string[];
-//   user_id?: string;
-//   status?: "online" | "offline";
-// }
+import { ChatMessage } from "@/lib/api";
 
 export interface SignalingMessage {
   type: string;
-  from?: string;
   to?: string;
+  from?: string;
   call_id?: string;
   call_type?: "audio" | "video";
   caller_name?: string;
   offer?: RTCSessionDescriptionInit;
   answer?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
-  online_users?: string[];
+  // Presence events
   user_id?: string;
-  status?: "online" | "offline";
+  online_users?: string[];
+  // Chat events
   body?: string;
+  message?: ChatMessage;
   is_typing?: boolean;
-  message?: {
-    id: string;
-    sender_id: string;
-    receiver_id: string;
-    body: string;
-    is_read: boolean;
-    created_at: string;
-  };
 }
-const WS_URL =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/api/v1/ws";
+
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/api/v1/ws";
 
 export function useSignaling(
   enabled: boolean,
-  onMessage?: (msg: SignalingMessage) => void
+  onMessage: (msg: SignalingMessage) => void
 ) {
   const wsRef = useRef<WebSocket | null>(null);
   const onMessageRef = useRef(onMessage);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [connected, setConnected] = useState(false);
   const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set());
 
-  // Always keep latest callback without re-triggering WebSocket effect
+  // Keep latest callback without forcing WebSocket reconnect
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
 
   useEffect(() => {
-    if (!enabled) {
-      wsRef.current?.close();
-      wsRef.current = null;
-      setConnected(false);
-      return;
-    }
+    if (!enabled) return;
 
-    let isUnmounted = false;
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("access_token")
+        : null;
 
-    const connect = () => {
-      if (isUnmounted) return;
+    const url = token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL;
+    const ws = new WebSocket(url);
+    wsRef.current = ws;
 
-      const ws = new WebSocket(WS_URL);
-      wsRef.current = ws;
+    ws.onopen = () => {
+      setConnected(true);
+    };
 
-      ws.onopen = () => {
-        if (isUnmounted) {
-          ws.close();
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as SignalingMessage;
+
+        if (data.type === "presence_snapshot" && Array.isArray(data.online_users)) {
+          setConnected(true);
+          setOnlineUsers(new Set(data.online_users));
           return;
         }
-        setConnected(true);
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const data: SignalingMessage = JSON.parse(event.data);
-
-          if (data.type === "presence_snapshot" && Array.isArray(data.online_users)) {
-            setOnlineUsers(new Set(data.online_users));
-            return;
-          }
-
-          if (data.type === "presence" && data.user_id) {
-            setOnlineUsers((prev) => {
-              const next = new Set(prev);
-              if (data.status === "online") {
-                next.add(data.user_id as string);
-              } else {
-                next.delete(data.user_id as string);
-              }
-              return next;
-            });
-            return;
-          }
-
-          onMessageRef.current?.(data);
-        } catch (err) {
-          console.error("Failed to parse signaling message:", err);
+        if (data.type === "presence_update" && data.user_id) {
+          setOnlineUsers((prev) => {
+            const next = new Set(prev);
+            const payload = data as SignalingMessage & { status?: string };
+            if (payload.status === "offline") {
+              next.delete(data.user_id!);
+            } else {
+              next.add(data.user_id!);
+            }
+            return next;
+          });
+          return;
         }
-      };
 
-      ws.onclose = () => {
-        if (isUnmounted) return;
-        setConnected(false);
-        wsRef.current = null;
-        // Auto-reconnect after 2 seconds
-        reconnectTimerRef.current = setTimeout(connect, 2000);
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
+        onMessageRef.current(data);
+      } catch (err) {
+        console.warn("Invalid WS message:", err);
+      }
     };
 
-    connect();
+    ws.onclose = () => {
+      setConnected(false);
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+    };
+
+    ws.onerror = () => {
+      ws.close();
+    };
 
     return () => {
-      isUnmounted = true;
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.close();
+      if (wsRef.current === ws) {
+        wsRef.current = null;
       }
-      wsRef.current?.close();
-      wsRef.current = null;
       setConnected(false);
     };
-  }, [enabled]);
+  }, [enabled]); // ONLY [enabled] — prevents duplicate WS connections
 
   const sendSignal = useCallback((payload: SignalingMessage): boolean => {
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-      return true;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return false;
     }
-    return false;
+    ws.send(JSON.stringify(payload));
+    return true;
   }, []);
 
   return { connected, onlineUsers, sendSignal };

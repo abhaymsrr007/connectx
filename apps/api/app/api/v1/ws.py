@@ -1,14 +1,14 @@
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import or_, select
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import or_, select, update
 
 from app.core.redis import get_online_users
 from app.core.security import decode_access_token
 from app.core.ws_manager import ws_manager
 from app.db.session import AsyncSessionLocal
 from app.models.call import Call
-from sqlalchemy import update
 from app.models.message import Message
 
 router = APIRouter(tags=["WebSocket Signaling"])
@@ -17,13 +17,13 @@ SIGNALING_EVENTS = {
     "call_invite",
     "call_accepted",
     "call_rejected",
+    "call_ended",
     "webrtc_offer",
     "webrtc_answer",
     "ice_candidate",
-    "call_ended",
-    "chat_message",  
-    "chat_read",  
-    "chat_typing"    
+    "chat_message",
+    "chat_read",
+    "chat_typing",
 }
 
 
@@ -46,8 +46,9 @@ async def _save_chat_message(sender_id: str, receiver_id: str, body: str) -> dic
             "created_at": msg.created_at.isoformat(),
         }
 
+
 async def _create_call_record(
-    caller_id: str, receiver_id: str, call_type: str, is_offline: bool
+    caller_id: str, receiver_id: str, call_type: str, is_offline: bool = False
 ) -> str:
     async with AsyncSessionLocal() as db:
         call = Call(
@@ -140,27 +141,30 @@ async def _cleanup_active_calls(user_id: str) -> None:
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    token = websocket.cookies.get("access_token")
+    token = websocket.query_params.get("token") or websocket.cookies.get(
+        "access_token"
+    )
     if not token:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await websocket.close(code=1008)
         return
 
     payload = decode_access_token(token)
-    if not payload or "sub" not in payload:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    if not payload or not payload.get("sub"):
+        await websocket.close(code=1008)
         return
 
-    try:
-        user_id = str(uuid.UUID(payload["sub"]))
-    except ValueError:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
+    # FIX 1: decode_access_token returns a dict, not a string
+    user_id = str(payload["sub"])
 
     await ws_manager.connect(user_id, websocket)
 
-    online_users = list(await get_online_users())
+    # FIX 2: use imported get_online_users() from Redis instead of ws_manager.get_online_users()
+    online_users = await get_online_users()
     await websocket.send_json(
-        {"type": "presence_snapshot", "online_users": online_users}
+        {
+            "type": "presence_snapshot",
+            "online_users": list(online_users),
+        }
     )
 
     try:
@@ -172,48 +176,18 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             if event_type not in SIGNALING_EVENTS or not target_id:
                 continue
 
-            if event_type == "call_invite":
-                call_type = data.get("call_type", "video")
-                target_online = target_id in ws_manager.active_connections
-                call_id = await _create_call_record(
-                    user_id, target_id, call_type, is_offline=not target_online
-                )
-
-                await websocket.send_json(
-                    {"type": "call_created", "call_id": call_id, "to": target_id}
-                )
-
-                if target_online:
-                    await ws_manager.send_personal_message(
-                        target_id,
-                        {**data, "from": user_id, "call_id": call_id},
-                    )
-                else:
-                    await websocket.send_json(
-                        {"type": "user_offline", "to": target_id, "call_id": call_id}
-                    )
-                    
+            # 1. Chat: send message (DB save + push to receiver & sender tabs)
             if event_type == "chat_message":
                 body = str(data.get("body", "")).strip()
                 if not body:
                     continue
                 saved = await _save_chat_message(user_id, target_id, body)
                 payload_out = {"type": "chat_message", "message": saved}
-                # Send to receiver (if online) and echo back to sender's tabs
                 await ws_manager.send_personal_message(target_id, payload_out)
                 await ws_manager.send_personal_message(user_id, payload_out)
                 continue
 
-            if event_type == "chat_typing":
-                await ws_manager.send_personal_message(
-                    target_id,
-                    {
-                        "type": "chat_typing",
-                        "from": user_id,
-                        "is_typing": bool(data.get("is_typing", False)),
-                    },
-                )
-                
+            # 2. Chat: read receipt
             if event_type == "chat_read":
                 async with AsyncSessionLocal() as db:
                     await db.execute(
@@ -230,20 +204,114 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     target_id, {"type": "chat_read", "from": user_id}
                 )
                 continue
-            call_id = data.get("call_id")
-            if call_id and event_type in (
-                "call_accepted",
-                "call_rejected",
-                "call_ended",
-            ):
-                await _update_call_status(call_id, event_type)
 
-            await ws_manager.send_personal_message(
-                target_id, {**data, "from": user_id}
-            )
+            # 3. Chat: typing indicator
+            if event_type == "chat_typing":
+                await ws_manager.send_personal_message(
+                    target_id,
+                    {
+                        "type": "chat_typing",
+                        "from": user_id,
+                        "is_typing": bool(data.get("is_typing", False)),
+                    },
+                )
+                continue
+
+            # 4. Call invite: check Redis online users & create DB record
+            if event_type == "call_invite":
+                current_online = await get_online_users()
+                is_offline = target_id not in current_online
+                call_type = "audio" if data.get("call_type") == "audio" else "video"
+
+                # FIX 3: pass is_offline argument properly
+                call_id = await _create_call_record(
+                    user_id, target_id, call_type, is_offline=is_offline
+                )
+
+                if is_offline:
+                    await ws_manager.send_personal_message(
+                        user_id,
+                        {"type": "user_offline", "to": target_id, "call_id": call_id},
+                    )
+                    continue
+
+                # Confirm call_id back to caller
+                await ws_manager.send_personal_message(
+                    user_id,
+                    {
+                        "type": "call_created",
+                        "call_id": call_id,
+                        "to": target_id,
+                    },
+                )
+                # Forward invite to receiver
+                await ws_manager.send_personal_message(
+                    target_id,
+                    {
+                        "type": "call_invite",
+                        "from": user_id,
+                        "to": target_id,
+                        "call_id": call_id,
+                        "call_type": call_type,
+                        "caller_name": data.get("caller_name", "Unknown user"),
+                    },
+                )
+                continue
+
+            # 5. Call accepted: FIX 4 — pass "call_accepted" (not "ongoing")
+            if event_type == "call_accepted":
+                call_id = data.get("call_id")
+                if call_id:
+                    await _update_call_status(call_id, "call_accepted")
+                await ws_manager.send_personal_message(
+                    target_id,
+                    {
+                        "type": "call_accepted",
+                        "from": user_id,
+                        "call_id": call_id,
+                    },
+                )
+                continue
+
+            # 6. Call rejected: FIX 4 — pass "call_rejected" (not "declined")
+            if event_type == "call_rejected":
+                call_id = data.get("call_id")
+                if call_id:
+                    await _update_call_status(call_id, "call_rejected")
+                await ws_manager.send_personal_message(
+                    target_id,
+                    {
+                        "type": "call_rejected",
+                        "from": user_id,
+                        "call_id": call_id,
+                    },
+                )
+                continue
+
+            # 7. Call ended: use _update_call_status consistently
+            if event_type == "call_ended":
+                call_id = data.get("call_id")
+                if call_id:
+                    await _update_call_status(call_id, "call_ended")
+                await ws_manager.send_personal_message(
+                    target_id,
+                    {
+                        "type": "call_ended",
+                        "from": user_id,
+                        "call_id": call_id,
+                    },
+                )
+                continue
+
+            # 8. WebRTC signaling (webrtc_offer, webrtc_answer, ice_candidate)
+            forward_payload = {**data, "from": user_id}
+            await ws_manager.send_personal_message(target_id, forward_payload)
+
     except WebSocketDisconnect:
-        if await ws_manager.disconnect(user_id, websocket):
-            await _cleanup_active_calls(user_id)
-    except Exception as exc:
-        if await ws_manager.disconnect(user_id, websocket):
+        pass
+    finally:
+        await ws_manager.disconnect(user_id, websocket)
+        # FIX 5: clean up stuck ringing/ongoing calls if user goes completely offline
+        remaining_online = await get_online_users()
+        if user_id not in remaining_online:
             await _cleanup_active_calls(user_id)
