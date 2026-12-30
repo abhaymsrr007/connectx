@@ -32,6 +32,20 @@ services:
       timeout: 3s
       retries: 5
 
+  asterisk:
+    image: andrius/asterisk:latest
+    container_name: connectx-asterisk
+    restart: unless-stopped
+    ports:
+      - "8088:8088"                # WebSocket (SIP.js connects here)
+      - "10000-10020:10000-10020/udp"  # RTP audio packets
+    volumes:
+      - ./infra/asterisk/http.conf:/etc/asterisk/http.conf:ro
+      - ./infra/asterisk/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./infra/asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./infra/asterisk/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./infra/asterisk/recordings:/var/spool/asterisk/monitor
+      
 volumes:
   connectx_postgres_data:
   connectx_redis_data:
