@@ -1,5 +1,14 @@
+const RAW_BASE =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
+  "http://localhost:8000/api/v1";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+// Always points to .../api/v1 (for API calls)
+export const API_BASE = RAW_BASE.endsWith("/api/v1")
+  ? RAW_BASE
+  : `${RAW_BASE}/api/v1`;
+
+// Always points to origin only, e.g. http://localhost:8000 (for /api/v1/calls/recordings/...)
+export const API_ORIGIN = API_BASE.replace(/\/api\/v1$/, "");
 
 export interface User {
   id: string;
@@ -78,11 +87,6 @@ export const userApi = {
     apiFetch<User[]>(`/users/search?q=${encodeURIComponent(q)}`),
 };
 
-
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
-
-
 export interface CallPeer {
   id: string;
   full_name: string;
@@ -103,7 +107,6 @@ export interface CallHistoryItem {
   recording_url: string | null;
 }
 
-
 export type CallFilter = "all" | "missed" | "incoming" | "outgoing";
 
 export const callApi = {
@@ -116,7 +119,12 @@ export const callApi = {
   },
 };
 
-
+// Re-export using callApi.history so useCallHistory.ts keeps working with auto-refresh
+export const getCallHistory = (params?: {
+  filter?: CallFilter;
+  limit?: number;
+  offset?: number;
+}) => callApi.history(params);
 
 export interface ChatMessage {
   id: string;
@@ -135,35 +143,13 @@ export const messageApi = {
     ),
 };
 
-
-function resolveRecordingUrl(recordingUrl?: string | null): string | null {
+export function resolveRecordingUrl(recordingUrl?: string | null): string | null {
   if (!recordingUrl) return null;
   if (recordingUrl.startsWith("http://") || recordingUrl.startsWith("https://")) {
     return recordingUrl;
   }
-  return `${API_BASE_URL}${recordingUrl}`;
-}
-
-
-export async function getCallHistory(params: {
-  filter?: "all" | "missed" | "incoming" | "outgoing";
-  limit?: number;
-  offset?: number;
-} = {}): Promise<CallHistoryItem[]> {
-  const { filter = "all", limit = 20, offset = 0 } = params;
-  const query = new URLSearchParams({
-    filter,
-    limit: String(limit),
-    offset: String(offset),
-  }); 
-
-  const res = await fetch(`${API_BASE}/api/v1/calls?${query.toString()}`, {
-    credentials: "include",
-  });
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch call history (${res.status})`);
-  }
-
-  return res.json();
+  const normalizedPath = recordingUrl.startsWith("/")
+    ? recordingUrl
+    : `/${recordingUrl}`;
+  return `${API_ORIGIN}${normalizedPath}`;
 }

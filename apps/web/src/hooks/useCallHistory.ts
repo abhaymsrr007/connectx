@@ -1,9 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CallHistoryItem, getCallHistory } from "@/lib/api";
-
-export type CallFilter = "all" | "missed" | "incoming" | "outgoing";
+import { CallFilter, CallHistoryItem, getCallHistory } from "@/lib/api";
 
 interface UseCallHistoryOptions {
   filter?: CallFilter;
@@ -14,7 +12,6 @@ interface UseCallHistoryOptions {
 function dedupeCalls(items: CallHistoryItem[]): CallHistoryItem[] {
   const map = new Map<string, CallHistoryItem>();
   for (const item of items) {
-    // Latest entry with the same id wins (keeps updated status, duration, recording_url)
     map.set(item.id, item);
   }
   return Array.from(map.values()).sort(
@@ -35,61 +32,76 @@ export function useCallHistory({
 
   const offsetRef = useRef(0);
   const inFlightRef = useRef(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  const loadInitial = useCallback(async () => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setLoading(true);
-    setError(null);
-    offsetRef.current = 0;
+  const load = useCallback(
+    async (append = false) => {
+      if (inFlightRef.current) return;
+      if (append && (!hasMore || loading)) return;
 
-    try {
-      const data = await getCallHistory({ filter, limit: pageSize, offset: 0 });
-      const unique = dedupeCalls(data);
-      setItems(unique);
-      setHasMore(data.length === pageSize);
-      offsetRef.current = data.length;
-    } catch (err: any) {
-      setError(err?.message || "Failed to load call history");
-    } finally {
-      setLoading(false);
-      inFlightRef.current = false;
-    }
-  }, [filter, pageSize]);
+      inFlightRef.current = true;
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        offsetRef.current = 0;
+      }
+      setError(null);
 
-  const loadMore = useCallback(async () => {
-    if (inFlightRef.current || !hasMore || loading) return;
-    inFlightRef.current = true;
-    setLoadingMore(true);
-    setError(null);
+      try {
+        const data = await getCallHistory({
+          filter,
+          limit: pageSize,
+          offset: append ? offsetRef.current : 0,
+        });
 
-    try {
-      const data = await getCallHistory({
-        filter,
-        limit: pageSize,
-        offset: offsetRef.current,
-      });
-      setItems((prev) => dedupeCalls([...prev, ...data]));
-      setHasMore(data.length === pageSize);
-      offsetRef.current += data.length;
-    } catch (err: any) {
-      setError(err?.message || "Failed to load more calls");
-    } finally {
-      setLoadingMore(false);
-      inFlightRef.current = false;
-    }
-  }, [filter, pageSize, hasMore, loading]);
+        setItems((prev) => (append ? dedupeCalls([...prev, ...data]) : dedupeCalls(data)));
+        setHasMore(data.length === pageSize);
+        offsetRef.current = (append ? offsetRef.current : 0) + data.length;
+      } catch (err: any) {
+        setError(err?.message || "Failed to load call history");
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+        inFlightRef.current = false;
+      }
+    },
+    [filter, pageSize, hasMore, loading]
+  );
 
-  // Real-time WebSocket insert/update (new call, missed call, or CDR recording ready)
+  const refresh = useCallback(() => load(false), [load]);
+  const loadMore = useCallback(() => load(true), [load]);
+
   const upsertCall = useCallback((call: CallHistoryItem) => {
     setItems((prev) => dedupeCalls([call, ...prev]));
   }, []);
 
+  // Auto-load on mount / filter change
   useEffect(() => {
     if (autoLoad) {
-      loadInitial();
+      load(false);
     }
-  }, [autoLoad, loadInitial]);
+  }, [autoLoad, filter, pageSize]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Infinite scroll observer for RecentActivityCard
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollRef.current;
+    if (!sentinel || !hasMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !inFlightRef.current && hasMore) {
+          load(true);
+        }
+      },
+      { root, threshold: 0.1 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, load]);
 
   return {
     items,
@@ -97,7 +109,10 @@ export function useCallHistory({
     loadingMore,
     hasMore,
     error,
-    refresh: loadInitial,
+    scrollRef,
+    sentinelRef,
+    load,
+    refresh,
     loadMore,
     upsertCall,
   };

@@ -4,8 +4,7 @@ import Link from "next/link";
 import { RefObject } from "react";
 import { CallHistoryItem } from "@/lib/api";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+const API_BASE_URL =  "http://127.0.0.1:8000";
 
 function resolveRecordingUrl(recordingUrl?: string | null): string | null {
   if (!recordingUrl) return null;
@@ -116,14 +115,12 @@ export function RecentActivityCard({
                         {item.peer.full_name}
                       </p>
                       <p
-                        className={`text-xs flex items-center gap-1 ${
-                          isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
-                        }`}
+                        className={`text-xs flex items-center gap-1 ${isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
+                          }`}
                       >
                         <span
-                          className={`material-symbols-outlined text-[14px] ${
-                            isMissed ? "text-[#EF4444]" : "text-[#10B981]"
-                          }`}
+                          className={`material-symbols-outlined text-[14px] ${isMissed ? "text-[#EF4444]" : "text-[#10B981]"
+                            }`}
                         >
                           {icon}
                         </span>
@@ -180,6 +177,20 @@ export function RecentActivityCard({
                     />
                   </div>
                 )}
+                {/* {item.recording_url && (
+
+                  <>
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={resolveRecordingUrl(item.recording_url) ?? undefined}
+                    className="pl-12"
+                    />
+                    <div className="">
+                      {resolveRecordingUrl(item.recording_url)}
+                    </div>
+                    </>
+                )} */}
               </div>
             );
           })}

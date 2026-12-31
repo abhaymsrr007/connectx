@@ -1,4 +1,5 @@
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 from app.core.redis import set_user_offline, set_user_online
 
@@ -36,20 +37,43 @@ class ConnectionManager:
         return False  # User still has other open tabs
 
     async def send_personal_message(self, user_id: str, message: dict) -> bool:
-        connections = self.active_connections.get(user_id)
+        connections = list(self.active_connections.get(user_id, ()))
         if not connections:
             return False
-        for ws in list(connections):
-            await ws.send_json(message)
-        return True
+
+        sent = False
+        dead_sockets: list[WebSocket] = []
+
+        for ws in connections:
+            if ws.client_state != WebSocketState.CONNECTED:
+                dead_sockets.append(ws)
+                continue
+            try:
+                await ws.send_json(message)
+                sent = True
+            except (WebSocketDisconnect, RuntimeError):
+                dead_sockets.append(ws)
+
+        for ws in dead_sockets:
+            await self.disconnect(user_id, ws)
+
+        return sent
 
     async def broadcast(self, message: dict) -> None:
-        for connections in list(self.active_connections.values()):
+        dead_sockets: list[tuple[str, WebSocket]] = []
+
+        for user_id, connections in list(self.active_connections.items()):
             for ws in list(connections):
+                if ws.client_state != WebSocketState.CONNECTED:
+                    dead_sockets.append((user_id, ws))
+                    continue
                 try:
                     await ws.send_json(message)
-                except Exception:
-                    pass
+                except (WebSocketDisconnect, RuntimeError):
+                    dead_sockets.append((user_id, ws))
+
+        for user_id, ws in dead_sockets:
+            await self.disconnect(user_id, ws)
 
 
 ws_manager = ConnectionManager()

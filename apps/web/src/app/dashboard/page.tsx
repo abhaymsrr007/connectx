@@ -53,6 +53,19 @@ export default function DashboardPage() {
   );
   const chat = useChat(user?.id, rt.sendSignal);
 
+  // Keep latest callbacks in refs so the mount effect doesn't re-run on state changes
+  const initRefs = useRef({
+    refreshHistory,
+    loadUnreadCounts: chat.loadUnreadCounts,
+  });
+
+  useEffect(() => {
+    initRefs.current = {
+      refreshHistory,
+      loadUnreadCounts: chat.loadUnreadCounts,
+    };
+  }, [refreshHistory, chat.loadUnreadCounts]);
+
   useEffect(() => {
     chatHandlerRef.current = chat.handleIncomingMessage;
     chatReadRef.current = chat.handleReadReceipt;
@@ -60,16 +73,27 @@ export default function DashboardPage() {
   }, [chat.handleIncomingMessage, chat.handleReadReceipt, chat.handleTyping]);
 
   useEffect(() => {
+    let cancelled = false;
+
     userApi
       .me()
       .then((me) => {
+        if (cancelled) return;
         setUser(me);
-        refreshHistory();
-        chat.loadUnreadCounts();
+        initRefs.current.refreshHistory();
+        initRefs.current.loadUnreadCounts();
       })
-      .catch(() => router.replace("/login"))
-      .finally(() => setLoading(false));
-  }, [router, refreshHistory, chat.loadUnreadCounts]);
+      .catch(() => {
+        if (!cancelled) router.replace("/login");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   useEffect(() => {
     const q = searchQuery.trim();

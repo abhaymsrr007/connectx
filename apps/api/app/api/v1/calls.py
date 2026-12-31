@@ -20,7 +20,7 @@ RECORDINGS_DIR = Path(__file__).resolve().parents[5] / "infra" / "asterisk" / "r
 # Temporary local dev mapping (replace with User.sip_extension column later)
 SIP_EXT_TO_EMAIL: dict[str, str] = {
     "1001": "abhaymsr007@gmail.com",
-    "1002": "abhaymsr.dev@gmail.com",  # <-- replace with your second test user's email in DB
+    "1002": "satmsr007@gmail.com",  # ya agar 1002 test_user hai to "test@example.com"
 }
 
 DISPOSITION_MAP: dict[str, str] = {
