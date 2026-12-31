@@ -36,5 +36,11 @@ class Call(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
 
+
     caller = relationship("User", foreign_keys=[caller_id])
     receiver = relationship("User", foreign_keys=[receiver_id])
+
+    recording_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    asterisk_uniqueid: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, unique=True, index=True
+    )

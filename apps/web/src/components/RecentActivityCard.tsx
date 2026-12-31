@@ -4,6 +4,17 @@ import Link from "next/link";
 import { RefObject } from "react";
 import { CallHistoryItem } from "@/lib/api";
 
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+
+function resolveRecordingUrl(recordingUrl?: string | null): string | null {
+  if (!recordingUrl) return null;
+  if (recordingUrl.startsWith("http://") || recordingUrl.startsWith("https://")) {
+    return recordingUrl;
+  }
+  return `${API_BASE_URL}${recordingUrl}`;
+}
+
 export interface PeerInfo {
   id: string;
   full_name: string;
@@ -80,79 +91,95 @@ export function RecentActivityCard({
                 ? "call_made"
                 : "call_received";
             const unread = unreadCounts[item.peer.id] ?? 0;
+            const recordingSrc = resolveRecordingUrl(item.recording_url);
 
             return (
               <div
                 key={`${item.id}-${index}`}
-                className="p-4 flex items-center justify-between gap-3"
+                className="p-4 flex flex-col gap-2.5"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full overflow-hidden border border-[#1F2937] bg-[#4F46E5]/20 flex items-center justify-center text-xs font-semibold text-[#8083FF] shrink-0">
-                    {item.peer.avatar_url ? (
-                      <img
-                        src={item.peer.avatar_url}
-                        alt={item.peer.full_name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      item.peer.full_name.slice(0, 2).toUpperCase()
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#F9FAFB] truncate">
-                      {item.peer.full_name}
-                    </p>
-                    <p
-                      className={`text-xs flex items-center gap-1 ${isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-full overflow-hidden border border-[#1F2937] bg-[#4F46E5]/20 flex items-center justify-center text-xs font-semibold text-[#8083FF] shrink-0">
+                      {item.peer.avatar_url ? (
+                        <img
+                          src={item.peer.avatar_url}
+                          alt={item.peer.full_name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        item.peer.full_name.slice(0, 2).toUpperCase()
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#F9FAFB] truncate">
+                        {item.peer.full_name}
+                      </p>
+                      <p
+                        className={`text-xs flex items-center gap-1 ${
+                          isMissed ? "text-[#FFB3AD]" : "text-[#9CA3AF]"
                         }`}
-                    >
-                      <span
-                        className={`material-symbols-outlined text-[14px] ${isMissed ? "text-[#EF4444]" : "text-[#10B981]"
-                          }`}
                       >
-                        {icon}
+                        <span
+                          className={`material-symbols-outlined text-[14px] ${
+                            isMissed ? "text-[#EF4444]" : "text-[#10B981]"
+                          }`}
+                        >
+                          {icon}
+                        </span>
+                        <span className="truncate">
+                          {item.status === "completed"
+                            ? `${item.call_type} · ${formatDuration(item.duration_seconds)}`
+                            : `${item.status} ${item.call_type}`}
+                          {" · "}
+                          {formatCallTime(item.created_at)}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenChat(item.peer)}
+                      aria-label={`Chat with ${item.peer.full_name}`}
+                      title="Message"
+                      className="relative inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#161E2E] hover:bg-[#1B2436] border border-[#1F2937] text-[#9CA3AF] hover:text-[#F9FAFB] transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">
+                        chat
                       </span>
-                      <span className="truncate">
-                        {item.status === "completed"
-                          ? `${item.call_type} · ${formatDuration(item.duration_seconds)}`
-                          : `${item.status} ${item.call_type}`}
-                        {" · "}
-                        {formatCallTime(item.created_at)}
+                      {unread > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#EF4444] text-[9px] font-semibold text-white flex items-center justify-center">
+                          {unread}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onCallBack(item.peer, item.call_type)}
+                      aria-label={`Call back ${item.peer.full_name}`}
+                      title="Call back"
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#161E2E] hover:bg-[#1B2436] border border-[#1F2937] text-[#9CA3AF] hover:text-[#F9FAFB] transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">
+                        {item.call_type === "video" ? "videocam" : "call"}
                       </span>
-                    </p>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onOpenChat(item.peer)}
-                    aria-label={`Chat with ${item.peer.full_name}`}
-                    title="Message"
-                    className="relative inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#161E2E] hover:bg-[#1B2436] border border-[#1F2937] text-[#9CA3AF] hover:text-[#F9FAFB] transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">
-                      chat
-                    </span>
-                    {unread > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#EF4444] text-[9px] font-semibold text-white flex items-center justify-center">
-                        {unread}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onCallBack(item.peer, item.call_type)}
-                    aria-label={`Call back ${item.peer.full_name}`}
-                    title="Call back"
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#161E2E] hover:bg-[#1B2436] border border-[#1F2937] text-[#9CA3AF] hover:text-[#F9FAFB] transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">
-                      {item.call_type === "video" ? "videocam" : "call"}
-                    </span>
-                  </button>
-                </div>
+                {recordingSrc && (
+                  <div className="pl-12">
+                    <audio
+                      controls
+                      preload="none"
+                      src={recordingSrc}
+                      className="h-8 w-full max-w-xs"
+                    />
+                  </div>
+                )}
               </div>
             );
           })}

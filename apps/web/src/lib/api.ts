@@ -1,4 +1,3 @@
-import { request } from "https";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
@@ -80,7 +79,8 @@ export const userApi = {
 };
 
 
-
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 
 
 export interface CallPeer {
@@ -100,7 +100,9 @@ export interface CallHistoryItem {
   ended_at: string | null;
   duration_seconds: number | null;
   created_at: string;
+  recording_url: string | null;
 }
+
 
 export type CallFilter = "all" | "missed" | "incoming" | "outgoing";
 
@@ -132,3 +134,36 @@ export const messageApi = {
       `/messages/${peerId}?limit=${limit}&offset=${offset}`
     ),
 };
+
+
+function resolveRecordingUrl(recordingUrl?: string | null): string | null {
+  if (!recordingUrl) return null;
+  if (recordingUrl.startsWith("http://") || recordingUrl.startsWith("https://")) {
+    return recordingUrl;
+  }
+  return `${API_BASE_URL}${recordingUrl}`;
+}
+
+
+export async function getCallHistory(params: {
+  filter?: "all" | "missed" | "incoming" | "outgoing";
+  limit?: number;
+  offset?: number;
+} = {}): Promise<CallHistoryItem[]> {
+  const { filter = "all", limit = 20, offset = 0 } = params;
+  const query = new URLSearchParams({
+    filter,
+    limit: String(limit),
+    offset: String(offset),
+  }); 
+
+  const res = await fetch(`${API_BASE}/api/v1/calls?${query.toString()}`, {
+    credentials: "include",
+  });
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch call history (${res.status})`);
+  }
+
+  return res.json();
+}

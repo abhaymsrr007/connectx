@@ -3,6 +3,17 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { CallHistoryItem, ChatMessage } from "@/lib/api";
 
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+
+function resolveRecordingUrl(recordingUrl?: string | null): string | null {
+  if (!recordingUrl) return null;
+  if (recordingUrl.startsWith("http://") || recordingUrl.startsWith("https://")) {
+    return recordingUrl;
+  }
+  return `${API_BASE_URL}${recordingUrl}`;
+}
+
 type TimelineItem =
   | { kind: "message"; id: string; timestamp: number; data: ChatMessage }
   | { kind: "call"; id: string; timestamp: number; data: CallHistoryItem };
@@ -226,6 +237,7 @@ export function ChatDrawer({
                 c.status === "missed" || c.status === "declined";
               const isVideo = c.call_type === "video";
               const durationText = formatDuration(c.duration_seconds);
+              const recordingSrc = resolveRecordingUrl(c.recording_url);
 
               const label = isMissedOrDeclined
                 ? c.status === "missed"
@@ -240,46 +252,64 @@ export function ChatDrawer({
                   } call${durationText ? ` · ${durationText}` : ""}`;
 
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => onStartCall(peer, isVideo ? "video" : "audio")}
-                  className={`self-center my-1 px-3.5 py-2 rounded-xl border text-left flex items-center gap-2.5 transition-colors max-w-[85%] ${
+                  className={`self-center my-1 px-3.5 py-2 rounded-xl border text-left flex flex-col gap-2 max-w-[85%] ${
                     isMissedOrDeclined
-                      ? "bg-[#7F1D1D]/20 border-[#EF4444]/30 hover:bg-[#7F1D1D]/30"
-                      : "bg-[#161E2E] border-[#1F2937] hover:bg-[#1F2937]"
+                      ? "bg-[#7F1D1D]/20 border-[#EF4444]/30"
+                      : "bg-[#161E2E] border-[#1F2937]"
                   }`}
                 >
-                  <span
-                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                      isMissedOrDeclined
-                        ? "bg-[#EF4444]/20 text-[#F87171]"
-                        : "bg-[#10B981]/20 text-[#6FFBBE]"
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => onStartCall(peer, isVideo ? "video" : "audio")}
+                    className="flex items-center gap-2.5 text-left transition-opacity hover:opacity-90"
                   >
-                    <span className="material-symbols-outlined text-[18px]">
-                      {isMissedOrDeclined
-                        ? isVideo
-                          ? "missed_video_call"
-                          : "call_missed"
-                        : isVideo
-                        ? "videocam"
-                        : "call"}
-                    </span>
-                  </span>
-                  <div className="min-w-0">
-                    <p
-                      className={`text-xs font-medium truncate ${
-                        isMissedOrDeclined ? "text-[#FCA5A5]" : "text-[#F9FAFB]"
+                    <span
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                        isMissedOrDeclined
+                          ? "bg-[#EF4444]/20 text-[#F87171]"
+                          : "bg-[#10B981]/20 text-[#6FFBBE]"
                       }`}
                     >
-                      {label}
-                    </p>
-                    <p className="text-[10px] text-[#9CA3AF]">
-                      {formatMsgTime(c.created_at)} · Tap to call back
-                    </p>
-                  </div>
-                </button>
+                      <span className="material-symbols-outlined text-[18px]">
+                        {isMissedOrDeclined
+                          ? isVideo
+                            ? "missed_video_call"
+                            : "call_missed"
+                          : isVideo
+                          ? "videocam"
+                          : "call"}
+                      </span>
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-xs font-medium truncate ${
+                          isMissedOrDeclined ? "text-[#FCA5A5]" : "text-[#F9FAFB]"
+                        }`}
+                      >
+                        {label}
+                      </p>
+                      <p className="text-[10px] text-[#9CA3AF]">
+                        {formatMsgTime(c.created_at)} · Tap to call back
+                      </p>
+                    </div>
+                  </button>
+
+                  {recordingSrc && (
+                    <div className="pt-2 border-t border-[#1F2937]/80">
+                      <p className="mb-1 text-[10px] uppercase tracking-wider text-[#9CA3AF]">
+                        Call Recording
+                      </p>
+                      <audio
+                        controls
+                        preload="none"
+                        src={recordingSrc}
+                        className="h-8 w-full min-w-[210px]"
+                      />
+                    </div>
+                  )}
+                </div>
               );
             }
 

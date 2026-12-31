@@ -1,61 +1,104 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { callApi, CallHistoryItem } from "@/lib/api";
+import { CallHistoryItem, getCallHistory } from "@/lib/api";
 
-const PAGE_SIZE = 10;
+export type CallFilter = "all" | "missed" | "incoming" | "outgoing";
 
-export function useCallHistory() {
-    const [items, setItems] = useState<CallHistoryItem[]>([]);
-    const [hasMore, setHasMore] = useState(false);
-    const [loadingMore, setLoadingMore] = useState(false);
+interface UseCallHistoryOptions {
+  filter?: CallFilter;
+  pageSize?: number;
+  autoLoad?: boolean;
+}
 
-    const scrollRef = useRef<HTMLDivElement | null>(null);
-    const sentinelRef = useRef<HTMLDivElement | null>(null);
-    const offsetRef = useRef(0);
-    const loadingRef = useRef(false);
+function dedupeCalls(items: CallHistoryItem[]): CallHistoryItem[] {
+  const map = new Map<string, CallHistoryItem>();
+  for (const item of items) {
+    // Latest entry with the same id wins (keeps updated status, duration, recording_url)
+    map.set(item.id, item);
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
 
-    const load = useCallback(async (append = false) => {
-        if (loadingRef.current) return;
-        loadingRef.current = true;
-        if (append) setLoadingMore(true);
+export function useCallHistory({
+  filter = "all",
+  pageSize = 20,
+  autoLoad = true,
+}: UseCallHistoryOptions = {}) {
+  const [items, setItems] = useState<CallHistoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-        const offset = append ? offsetRef.current : 0;
+  const offsetRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-        try {
-            const data = await callApi.history({ limit: PAGE_SIZE, offset });
-            setItems((prev) => {
-                const merged = append ? [...prev, ...data] : data;
-                return Array.from(new Map(merged.map((item) => [item.id, item])).values());
-            });
-            offsetRef.current = offset + data.length;
-            setHasMore(data.length === PAGE_SIZE);
-        } catch {
-            if (!append) setItems([]);
-            setHasMore(false);
-        } finally {
-            loadingRef.current = false;
-            setLoadingMore(false);
-        }
-    }, []);
+  const loadInitial = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    setError(null);
+    offsetRef.current = 0;
 
-    useEffect(() => {
-        const root = scrollRef.current;
-        const target = sentinelRef.current;
-        if (!root || !target || !hasMore) return;
+    try {
+      const data = await getCallHistory({ filter, limit: pageSize, offset: 0 });
+      const unique = dedupeCalls(data);
+      setItems(unique);
+      setHasMore(data.length === pageSize);
+      offsetRef.current = data.length;
+    } catch (err: any) {
+      setError(err?.message || "Failed to load call history");
+    } finally {
+      setLoading(false);
+      inFlightRef.current = false;
+    }
+  }, [filter, pageSize]);
 
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (entries[0].isIntersecting && hasMore && !loadingRef.current) {
-                    load(true);
-                }
-            },
-            { root, rootMargin: "80px" }
-        );
+  const loadMore = useCallback(async () => {
+    if (inFlightRef.current || !hasMore || loading) return;
+    inFlightRef.current = true;
+    setLoadingMore(true);
+    setError(null);
 
-        observer.observe(target);
-        return () => observer.disconnect();
-    }, [hasMore, items.length, load]);
+    try {
+      const data = await getCallHistory({
+        filter,
+        limit: pageSize,
+        offset: offsetRef.current,
+      });
+      setItems((prev) => dedupeCalls([...prev, ...data]));
+      setHasMore(data.length === pageSize);
+      offsetRef.current += data.length;
+    } catch (err: any) {
+      setError(err?.message || "Failed to load more calls");
+    } finally {
+      setLoadingMore(false);
+      inFlightRef.current = false;
+    }
+  }, [filter, pageSize, hasMore, loading]);
 
-    return { items, hasMore, loadingMore, scrollRef, sentinelRef, load };
+  // Real-time WebSocket insert/update (new call, missed call, or CDR recording ready)
+  const upsertCall = useCallback((call: CallHistoryItem) => {
+    setItems((prev) => dedupeCalls([call, ...prev]));
+  }, []);
+
+  useEffect(() => {
+    if (autoLoad) {
+      loadInitial();
+    }
+  }, [autoLoad, loadInitial]);
+
+  return {
+    items,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    refresh: loadInitial,
+    loadMore,
+    upsertCall,
+  };
 }
